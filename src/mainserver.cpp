@@ -13,28 +13,13 @@ WebServer server(80);
 unsigned long connect_start_ms = 0;
 bool connecting = false;
 
-enum WifiState
-{
-    AP_IDLE,
-    AP_CONNECTING,
-    AP_SUCCESS,
-    AP_FAILED,
-    STA_CONNECTED
-};
+String connectStatus = "idle";
 
-static WifiState wifiState = AP_IDLE;
+bool connectRequested = false;
+bool statusSent = false;
 
-static bool connectRequested = false;
-static bool browserAck = false;
-
-static unsigned long success_time_ms = 0;
-static unsigned long ack_time_ms = 0;
-
-static const unsigned long CONNECT_TIMEOUT_MS = 10000;
-static const unsigned long AP_KEEP_MS = 60000;
-static const unsigned long ACK_GRACE_MS = 2000;
-
-static String newIP = "";
+unsigned long status_sent_ms = 0;
+unsigned long success_ms = 0;
 
 
 String mainPage()
@@ -401,16 +386,55 @@ String settingsPage()
     </div>
 
     <script>
-      document.getElementById('wifiForm').onsubmit = function(e){
-        e.preventDefault();
-        let ssid = document.getElementById('ssid').value;
-        let pass = document.getElementById('pass').value;
-        fetch('/connect?ssid='+encodeURIComponent(ssid)+'&pass='+encodeURIComponent(pass))
-          .then(r=>r.text())
-          .then(msg=>{
-            document.getElementById('msg').innerText = msg;
-          });
-      };
+    let statusTimer;
+    document.getElementById('wifiForm').onsubmit = function(e) {
+    e.preventDefault();
+
+    let ssid = document.getElementById('ssid').value;
+    let pass = document.getElementById('pass').value;
+    let msg = document.getElementById('msg');
+
+    clearInterval(statusTimer);
+
+    fetch('/connect?ssid=' + encodeURIComponent(ssid) +
+          '&pass=' + encodeURIComponent(pass))
+        .then(r => {
+            if (!r.ok) {
+                throw new Error("Connection request failed");
+            }
+            return r.text();
+        })
+        .then(text => {
+            msg.innerText = "Đang kết nối Wi-Fi...";
+            statusTimer = setInterval(checkStatus, 1000);
+        })
+        .catch(error => {
+            msg.innerText = "Không gửi được yêu cầu kết nối";
+        });
+};
+
+function checkStatus() {
+    let msg = document.getElementById('msg');
+
+    fetch('/status', {cache: 'no-store'})
+        .then(r => r.json())
+        .then(data => {
+            if (data.status === "success") {
+                msg.innerText =
+                    "Đã kết nối! IP mới: " + data.ip;
+
+                clearInterval(statusTimer);
+            }
+            else if (data.status === "failed") {
+                msg.innerText = "Kết nối thất bại!";
+
+                clearInterval(statusTimer);
+            }
+        })
+        .catch(error => {
+            console.log("Status error:", error);
+        });
+}
     </script>
   </body>
   </html>
@@ -466,13 +490,44 @@ void handleSettings() { server.send(200, "text/html", settingsPage()); }
 
 void handleConnect()
 {
-  wifi_ssid = server.arg("ssid");
-  wifi_password = server.arg("pass");
-  server.send(200, "text/plain", "Connecting....");
-  isAPMode = false;
-  connecting = true;
-  connect_start_ms = millis();
-  connectToWiFi();
+  if (connecting || connectRequested ||
+        connectStatus == "success")
+    {
+        server.send(409, "text/plain", "Busy");
+        return;
+    }
+
+    wifi_ssid = server.arg("ssid");
+    wifi_password = server.arg("pass");
+
+    connectStatus = "connecting";
+    connectRequested = true;
+    statusSent = false;
+
+    server.send(200, "text/plain", "Connecting....");
+}
+
+void handleStatus()
+{
+    String ip = "";
+
+    if (connectStatus == "success")
+    {
+        ip = WiFi.localIP().toString();
+    }
+
+    String json =
+        "{\"status\":\"" + connectStatus +
+        "\",\"ip\":\"" + ip + "\"}";
+
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", json);
+
+    if (connectStatus == "success" && !statusSent)
+    {
+        statusSent = true;
+        status_sent_ms = millis();
+    }
 }
 
 // ========== WiFi ==========
@@ -483,6 +538,7 @@ void setupServer()
   server.on("/sensors", HTTP_GET, handleSensors);
   server.on("/settings", HTTP_GET, handleSettings);
   server.on("/connect", HTTP_GET, handleConnect);
+  server.on("/status", HTTP_GET, handleStatus);
   server.begin();
 }
 
@@ -501,13 +557,16 @@ void startAP()
 
 void connectToWiFi()
 {
-  WiFi.mode(WIFI_STA);                    // AP dừng tại đây
-  if (wifi_password.isEmpty())
-    WiFi.begin(wifi_ssid.c_str());        // mạng mở (không mật khẩu)
-  else
-    WiFi.begin(wifi_ssid.c_str(), wifi_password.c_str());
-  Serial.print("Connecting to: ");
-  Serial.println(wifi_ssid);              // FIX: không in mật khẩu, có xuống dòng
+   WiFi.mode(WIFI_AP_STA);
+
+    if (wifi_password.isEmpty())
+        WiFi.begin(wifi_ssid.c_str());
+    else
+        WiFi.begin(wifi_ssid.c_str(),
+                   wifi_password.c_str());
+
+    Serial.print("Connecting to: ");
+    Serial.println(wifi_ssid);          
 }
 
 
@@ -515,37 +574,105 @@ void connectToWiFi()
 void main_server_task(void *pvParameters)
 {
   pinMode(BOOT_PIN, INPUT_PULLUP);
-  pinMode(LED1_PIN, OUTPUT);                     // FIX: thêm vào
-  pinMode(LED2_PIN, OUTPUT);                     // FIX: thêm vào
- 
-  startAP();
-  setupServer();                                 // FIX: chỉ một lần
- 
-  while (1) {
-    server.handleClient();                       // phục vụ các yêu cầu đang chờ
- 
-    // Nút BOOT -> quay về chế độ AP
-    if (digitalRead(BOOT_PIN) == LOW) {
-      vTaskDelay(pdMS_TO_TICKS(100));            // chống dội (debounce)
-      if (digitalRead(BOOT_PIN) == LOW && !isAPMode)
-        startAP();                               // FIX: không gọi setupServer()
+    pinMode(LED1_PIN, OUTPUT);
+    pinMode(LED2_PIN, OUTPUT);
+
+    startAP();
+    setupServer();
+
+    bool bootLast = HIGH;
+    bool bootStable = HIGH;
+    unsigned long bootChangeMs = millis();
+
+    while (1)
+    {
+      server.handleClient();
+        // Non-blocking BOOT debounce
+      bool bootRaw = digitalRead(BOOT_PIN);
+
+      if (bootRaw != bootLast){
+            bootLast = bootRaw;
+            bootChangeMs = millis();
+        }
+
+      if (millis() - bootChangeMs >= 30 &&
+            bootRaw != bootStable){
+              
+            bootStable = bootRaw;
+
+            if (bootStable == LOW)
+            {
+                startAP();
+
+                connectStatus = "idle";
+                connectRequested = false;
+                statusSent = false;
+            }
+        }
+
+        // Receive Wi-Fi connection request
+        if (connectRequested)
+        {
+            connectRequested = false;
+            connecting = true;
+            connect_start_ms = millis();
+
+            connectToWiFi();
+        }
+
+        // Wait for Wi-Fi connection
+        if (connecting)
+        {
+            if (WiFi.status() == WL_CONNECTED)
+            {
+                Serial.print("STA IP address: ");
+                Serial.println(WiFi.localIP());
+
+                connectStatus = "success";
+                success_ms = millis(); 
+                connecting = false;
+
+                Serial.println("WiFi connected!");
+            }
+            else if (millis() - connect_start_ms >= 10000)
+            {
+                Serial.println("WiFi connect failed!");
+
+                startAP();
+
+                connectStatus = "failed";
+                statusSent = false;
+            }
+        }
+
+        // Stop AP after sending the new IP
+        if (connectStatus == "success")
+        {
+            if (WiFi.status() != WL_CONNECTED)
+            {
+                startAP();
+                connectStatus = "failed";
+                statusSent = false;
+            }
+            else if ((statusSent &&
+                  millis() - status_sent_ms >= 5000) ||
+                  millis() - success_ms >= 60000)
+            {
+                WiFi.mode(WIFI_STA);
+
+                isAPMode = false;
+                isWifiConnected = true;
+
+                connectStatus = "connected";
+                statusSent = false;
+
+                xSemaphoreGive(xBinarySemaphoreInternet);
+
+                Serial.println("AP stopped. STA mode.");
+            }
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
- 
-    // Chế độ STA: chờ router (tối đa 10 s)
-    if (connecting) {
-      if (WiFi.status() == WL_CONNECTED) {
-        Serial.print("STA IP address: ");
-        Serial.println(WiFi.localIP());
-        isWifiConnected = true;
-        xSemaphoreGive(xBinarySemaphoreInternet);   // báo hiệu: Internet sẵn sàng
-        isAPMode = false;
-        connecting = false;
-      }
-      else if (millis() - connect_start_ms > 10000) {
-        Serial.println("WiFi connect failed! Back to AP.");
-        startAP();                               // đặt lại tất cả các cờ
-      }
-    }
-    vTaskDelay(pdMS_TO_TICKS(20));               // nhường CPU
-  }
+
 }

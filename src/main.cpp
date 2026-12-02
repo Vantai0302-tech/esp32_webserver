@@ -1,6 +1,18 @@
+#include <WiFi.h>
+#include <PubSubClient.h>
 #include "global.h"
 #include "mainserver.h"
+#include "sensor_level.h"
 #include "sensor_avg.h"
+#define MQTT_HOST "app.coreiot.io"
+#define MQTT_PORT 1883
+#define MQTT_TOKEN "YOUR_ACCESS_TOKEN"
+
+#define MQTT_TOPIC "v1/devices/me/telemetry"
+
+#define PUBLISH_PERIOD_MS 10000UL
+#define BACKOFF_MIN_MS 1000UL
+#define BACKOFF_MAX_MS 32000UL
 
  
 // Chờ tín hiệu "Internet sẵn sàng"

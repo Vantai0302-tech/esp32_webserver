@@ -1,5 +1,15 @@
-
 #include "sensor_level.h"
+#include <Arduino.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
+static SemaphoreHandle_t levelMutex = NULL;
+
+void sensorLevelInit()
+{
+    levelMutex = xSemaphoreCreateMutex();
+    configASSERT(levelMutex != NULL);
+}
 
 enum HumState
 {
@@ -29,58 +39,16 @@ static const char *stateName(HumState state)
     }
 }
 
-const char *humLevel(float h)
+const char *tempLevel(float t)
 {
-    HumState previousState = currentState;
+    if (t >= 40.0f)
+        return "danger";
 
-    // Danger
-    if (h >= H_DANGER)
-    {
-        currentState = HUM_DANGER;
-    }
-    else if (previousState == HUM_DANGER &&
-             h >= H_DANGER - H_HYST)
-    {
-        currentState = HUM_DANGER;
-    }
+    if (t >= 35.0f)
+        return "warning";
 
-    // Humid
-    else if (h >= H_HUMID)
-    {
-        currentState = HUM_HUMID;
-    }
-    else if (previousState == HUM_HUMID &&
-             h >= H_HUMID - H_HYST)
-    {
-        currentState = HUM_HUMID;
-    }
+    if (t >= 30.0f)
+        return "caution";
 
-    // Dry
-    else if (h < H_DRY)
-    {
-        currentState = HUM_DRY;
-    }
-    else if (previousState == HUM_DRY &&
-             h < H_DRY + H_HYST)
-    {
-        currentState = HUM_DRY;
-    }
-
-    // Normal
-    else
-    {
-        currentState = HUM_OK;
-    }
-
-    if (currentState != previousState)
-    {
-        Serial.printf(
-            "[HUM] level %s -> %s (%.2f %%)\n",
-            stateName(previousState),
-            stateName(currentState),
-            h
-        );
-    }
-
-    return stateName(currentState);
+    return "ok";
 }
