@@ -18,21 +18,26 @@ void internet_task(void *pvParameters)
 // Tác vụ cảm biến giả lập: dùng tạm cho đến khi tác vụ DHT20 của LAB2 sẵn sàng
 void sensor_task(void *pvParameters)
 {
-    uint32_t sample_id = 0;
+      uint32_t sample_id = 0;
 
-    const float test_temp[] = {
-        28.0f,
-        32.0f,
-        37.0f,
-        42.0f
+    const float test_hum[] = {
+        25.0f,
+        45.0f,
+        65.0f,
+        75.0f,
+        55.0f
     };
+
+    const int level_count = 5;
+    const int samples_per_level = 15;
 
     while (1)
     {
-        int index = (sample_id / 15) % 4;
+        int index =
+            (sample_id / samples_per_level) % level_count;
 
-        float raw_t = test_temp[index];
-        float raw_h = 60.0f + random(0, 500) / 100.0f;
+        float raw_t = 29.0f;
+        float raw_h = test_hum[index];
 
         addSample(raw_t, raw_h);
 

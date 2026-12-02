@@ -2,6 +2,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <sensor_avg.h>
+#include "sensor_level.h"
 
 bool led1_state = false;
 bool led2_state = false;
@@ -11,6 +12,29 @@ WebServer server(80);
 
 unsigned long connect_start_ms = 0;
 bool connecting = false;
+
+enum WifiState
+{
+    AP_IDLE,
+    AP_CONNECTING,
+    AP_SUCCESS,
+    AP_FAILED,
+    STA_CONNECTED
+};
+
+static WifiState wifiState = AP_IDLE;
+
+static bool connectRequested = false;
+static bool browserAck = false;
+
+static unsigned long success_time_ms = 0;
+static unsigned long ack_time_ms = 0;
+
+static const unsigned long CONNECT_TIMEOUT_MS = 10000;
+static const unsigned long AP_KEEP_MS = 60000;
+static const unsigned long ACK_GRACE_MS = 2000;
+
+static String newIP = "";
 
 
 String mainPage()
@@ -122,10 +146,11 @@ String mainPage()
     tempText + R"rawliteral(</span> &deg;C
     <span id="temp_level"></span>
     </div>
-    
+
     <div class="sensor">
     💧 Độ ẩm (TB của 10): <span id="hum">)rawliteral" +
     humText + R"rawliteral(</span> %
+    <span id="hum_level"></span>
     </div>
 
       <div>
@@ -195,14 +220,63 @@ function updateTemperature(t) {
     levelElement.style.color = color;
 }
 
+function updateHumidity(h, level) {
+    const humElement = document.getElementById('hum');
+    const levelElement = document.getElementById('hum_level');
+
+    if (h === null || !Number.isFinite(h)) {
+        humElement.innerText = "--";
+        humElement.style.color = "#00FFCC";
+        levelElement.innerText = "";
+        return;
+    }
+
+    let color = "#00FFCC";
+    let icon = "";
+    let label = "";
+
+    switch (level) {
+        case "dry":
+            color = "#FFE066";
+            label = "Khô";
+            break;
+
+        case "ok":
+            color = "#00FFCC";
+            label = "Bình thường";
+            break;
+
+        case "humid":
+            color = "#FF9F43";
+            label = "Cảnh báo";
+            icon = "⚠ ";
+            break;
+
+        case "danger":
+            color = "#FF4D4D";
+            label = "Nguy hiểm";
+            icon = "⚠ ";
+            break;
+
+        default:
+            label = "Không xác định";
+            break;
+    }
+
+    humElement.innerText = icon + h.toFixed(2);
+    humElement.style.color = color;
+
+    levelElement.innerText = "(" + label + ")";
+    levelElement.style.color = color;
+}
+
 function updateSensors() {
     fetch('/sensors', {cache: 'no-store'})
         .then(res => res.json())
         .then(d => {
             updateTemperature(d.temp);
 
-            document.getElementById('hum').innerText =
-                d.hum === null ? "--" : d.hum.toFixed(2);
+            updateHumidity(d.hum, d.hum_level);
         })
         .catch(error => {
             console.log("Sensor update failed:", error);
@@ -366,20 +440,26 @@ void handleToggle()
 
 void handleSensors()
 {
-    float t;
-    float h;
+  float t;
+  float h;
 
-    if (!getAverage(&t, &h))
-    {
-        server.send(200, "application/json",
-                    "{\"temp\":null,\"hum\":null}");
-        return;
-    }
+  if (!getAverage(&t, &h)){
+    server.send(
+    200,
+    "application/json",
+    "{\"temp\":null,\"hum\":null,\"hum_level\":null}"
+    );
+    return;
+  }
 
-    String json = "{\"temp\":" + String(t, 2)
-                + ",\"hum\":" + String(h, 2) + "}";
+  const char *level = humLevel(h);
 
-    server.send(200, "application/json", json);
+  String json = "{\"temp\":" + String(t, 2) +
+                ",\"hum\":" + String(h, 2) +
+                ",\"hum_level\":\"" + String(level) +
+                "\"}";
+
+  server.send(200, "application/json", json);
 }
 
 void handleSettings() { server.send(200, "text/html", settingsPage()); }
