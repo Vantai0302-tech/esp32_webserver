@@ -4,7 +4,7 @@
 #include "mainserver.h"
 #include "sensor_level.h"
 #include "sensor_avg.h"
-#define MQTT_HOST "invalid.example"
+#define MQTT_HOST "app.coreiot.io"
 #define MQTT_PORT 1883
 #define MQTT_TOKEN "tai03022006"
 
