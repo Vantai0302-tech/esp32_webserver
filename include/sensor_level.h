@@ -10,5 +10,6 @@ constexpr float H_HYST = 1.0f;
 
 const char *humLevel(float h);
 const char *tempLevel(float t);
+void sensorLevelInit();
 
 #endif

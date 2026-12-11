@@ -9,5 +9,6 @@ String password = "12345678";       // >= 8 ký tự
 String wifi_ssid     = "";          // được đặt bởi /connect
 String wifi_password = "";
  
-bool isWifiConnected = false;
+//bool isWifiConnected = false;
+std::atomic<bool> isWifiConnected{false};
 SemaphoreHandle_t xBinarySemaphoreInternet = NULL;  // được tạo trong setup()
